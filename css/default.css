@@ -466,27 +466,6 @@ li {
   font-size: 22px;
 }
 
-/* Home: Transmission Meta / Field Rows */
-.tx-meta {
-  margin: 0.15rem 0 0.8rem;
-  font-family: var(--font-display);
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  color: hsl(43 45% 56% / 0.62);
-}
-
-.tx-meta .field + .field {
-  border-left-color: hsl(41 30% 30% / 0.25);
-}
-
-.tx-meta .field-label {
-  color: hsl(43 40% 52% / 0.65);
-}
-
-.tx-meta .field-value {
-  color: hsl(43 58% 70% / 0.74);
-}
-
 .fields {
   display: flex;
   flex-wrap: wrap;
@@ -597,21 +576,6 @@ a:hover {
   text-shadow: none;
 }
 
-.relay-link {
-  color: inherit;
-  border-bottom: none;
-}
-
-.relay-link:hover {
-  color: inherit;
-  border-bottom: none;
-  text-shadow: none;
-}
-
-.status-strip a {
-  pointer-events: auto;
-}
-
 /* Shared Inline / Block Elements */
 pre,
 code {
@@ -636,31 +600,6 @@ blockquote {
   padding: 0.5rem 1rem;
   border-left: 4px solid hsl(41 60% 50% / 0.8);
   background: hsl(90 10% 8%);
-}
-
-/* Site Chrome: Status Strip */
-.status-strip {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 0.75rem);
-  font-size: 8pt;
-  color: hsl(43 45% 52% / 0.4);
-  text-align: right;
-  text-transform: uppercase;
-  pointer-events: none;
-}
-
-.status-strip .field-label {
-  font-size: 1em;
-  color: hsl(43 45% 55% / 0.55);
-}
-
-.status-strip .field-value {
-  color: hsl(43 55% 65% / 0.55);
-}
-
-.status-strip .tz-note {
-  opacity: 0.7;
 }
 
 /* Images: Viewer */
@@ -856,18 +795,6 @@ blockquote {
   font-variant-numeric: tabular-nums;
 }
 
-/* Status Responsive */
-@media (max-width: 650px) {
-  .status-strip .field {
-    display: none;
-  }
-
-  .status-strip .field-time,
-  .status-strip .field-sync {
-    display: inline-flex;
-  }
-}
-
 /* Mobile Layout */
 @media (max-width: 800px) {
   html,
@@ -914,14 +841,6 @@ blockquote {
   .screen-footer-glyph-link span {
     writing-mode: horizontal-tb;
     text-orientation: mixed;
-  }
-
-  .status-strip {
-    position: static;
-    width: 100%;
-    box-sizing: border-box;
-    justify-content: flex-end;
-    text-align: right;
   }
 
   .viewer {

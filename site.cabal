@@ -1,9 +1,5 @@
 cabal-version: 1.12
 
--- This file has been generated from package.yaml by hpack version 0.35.2.
---
--- see: https://github.com/sol/hpack
-
 name:           site
 version:        0.1
 synopsis:       esrh's site
@@ -21,22 +17,13 @@ executable site
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -threaded -rtsopts -with-rtsopts=-N
   build-depends:
       base >=4.7 && <5
-    , blaze-html
-    , bytestring
     , containers
     , directory
     , filepath
     , hakyll
-    , hakyll-sass
-    , language-javascript
-    , lens
-    , pandoc
+    , pandoc <3.8
     , pandoc-types
-    , pretty-terminal
     , skylighting
     , skylighting-core
-    , split
     , text
-    , time
-    , xml
   default-language: Haskell2010
