@@ -1,6 +1,71 @@
 // @ts-check
 
 (() => {
+  /**
+   * @typedef {{ x: number, y: number }} Point
+   * @typedef {{ width: number, height: number }} Size
+   * @typedef {{ text: string, barsToNext: number }} ScaleSpec
+   * @typedef {{ text: string, barsToNext: number, pos: number }} Stop
+   * @typedef {{ text: string, pos: number }} Marker
+   * @typedef {{ pos: number, isOver?: boolean }} Box
+   * @typedef {{
+   *   pos: number,
+   *   base: Point,
+   *   tangent: Point,
+   *   normal: Point,
+   * }} Sample
+   * @typedef {{
+   *   labels: Marker[],
+   *   segments: Marker[],
+   * }} SeparatorTrack
+   * @typedef {{
+   *   svg: SVGSVGElement,
+   *   guidePath: SVGPathElement,
+   *   pathLength: number,
+   *   meterStops: Stop[],
+   *   meterMarkers: Marker[],
+   *   scaleStartPos: number,
+   *   scaleMidPos: number,
+   *   meterBars: Box[],
+   *   wattMarkers: Marker[],
+   *   filterRow: SeparatorTrack,
+   *   swrBars: Box[],
+   *   swrMarkers: Marker[],
+   *   signalLevels: {
+   *     s1: number,
+   *     s3: number,
+   *     s5: number,
+   *     s7: number,
+   *     s9: number,
+   *     db20: number,
+   *     db40: number,
+   *     db60: number,
+   *   },
+   *   initialSignalLevel: number,
+   *   minSignalLevel: number,
+   *   maxWanderSignalLevel: number,
+   *   maxSignalLevel: number,
+   *   meterBarNodes: SVGRectElement[],
+   *   swrBarNodes: SVGRectElement[],
+   * }} MeterModel
+   * @typedef {{
+   *   level: number,
+   *   targetLevel: number,
+   *   swrLevel: number,
+   *   trendDirection: number,
+   * }} MeterState
+   * @typedef {{
+   *   pathLength?: number,
+   *   rotateLabels?: boolean,
+   *   unitText?: string,
+   *   unitPos?: number,
+   *   unitTangentOffset?: number,
+   *   labelClass?: (marker: Marker) => string,
+   *   segmentClass?: (start: Marker, end: Marker) => string,
+   *   startOverride?: (start: Marker, end: Marker) => number,
+   * }} TrackOptions
+   */
+
   const SVG_NS = "http://www.w3.org/2000/svg";
   const svg = document.getElementById("signal-meter-svg");
 
@@ -8,22 +73,9 @@
     return;
   }
 
-  const config = {
-    pathD: "M 100 200 Q 300 150 500 200",
-    meterLabelTrack: -15,
-    meterBarTrack: 15,
-    wattTrack: 45,
-    filterTrack: 70,
-    swrBarTrack: 90,
-    swrLabelTrack: 120,
-    barSize: { width: 8, height: 18 },
-    swrBarSize: { width: 10, height: 10 },
-    swrBarCount: 30,
-    sTangentOffset: -60,
-    unitTangentOffset: 60,
-  };
-
-  const meterScale = [
+  const GUIDE_PATH_D = "M 100 200 Q 300 150 500 200";
+  /** @type {ScaleSpec[]} */
+  const METER_SCALE = [
     { text: "", barsToNext: 2 },
     { text: "1", barsToNext: 3 },
     { text: "3", barsToNext: 3 },
@@ -34,338 +86,215 @@
     { text: "40", barsToNext: 5 },
     { text: "60", barsToNext: 0 },
   ];
+  /** @type {{ meterLabel: number, meterBar: number, watt: number, filter: number, swrBar: number, swrLabel: number }} */
+  const TRACKS = {
+    meterLabel: -15,
+    meterBar: 15,
+    watt: 45,
+    filter: 70,
+    swrBar: 90,
+    swrLabel: 120,
+  };
+  /** @type {Size} */
+  const BAR_SIZE = { width: 8, height: 18 };
+  /** @type {Size} */
+  const SWR_BAR_SIZE = { width: 10, height: 10 };
+  const SWR_BAR_COUNT = 30;
+  const SIDE_LABEL_OFFSET = -60;
+  const UNIT_LABEL_OFFSET = 60;
+  const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const PING_SAMPLE_INTERVAL_MS = REDUCED_MOTION ? 12000 : 6000;
+  const PING_EASE = REDUCED_MOTION ? 0.55 : 0.7;
+  const PROBE_URL = "/files/ping.txt";
+  const PING_REFERENCE_MS = 40;
+  const PING_OVER_RANGE_DB = 20;
+  const PING_MIN_DB = -12;
 
-  const model = buildMeterModel(svg, config, meterScale);
-  const state = createInitialState(model);
-  const updateIntervalMs = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ? 3200
-    : 1600;
+  /** @type {MeterModel} */
+  const model = buildModel(svg);
+  /** @type {MeterState} */
+  const state = {
+    level: model.initialSignalLevel,
+    targetLevel: model.initialSignalLevel,
+    swrLevel: 4.8,
+    trendDirection: 0,
+  };
 
-  mountMeter(model, state);
-  updateMeter(model, state);
-  window.setInterval(() => {
-    stepMeter(model, state);
-    updateMeter(model, state);
-  }, updateIntervalMs);
+  mount();
+  void initialize();
 
   /**
-   * @param {SVGSVGElement} svg
-   * @param {{
-   *   pathD: string,
-   *   meterLabelTrack: number,
-   *   meterBarTrack: number,
-   *   wattTrack: number,
-   *   filterTrack: number,
-   *   swrBarTrack: number,
-   *   swrLabelTrack: number,
-   *   barSize: { width: number, height: number },
-   *   swrBarSize: { width: number, height: number },
-   *   swrBarCount: number,
-   *   sTangentOffset: number,
-   *   unitTangentOffset: number,
-   * }} config
-   * @param {{ text: string, barsToNext: number }[]} meterScale
+   * @returns {Promise<void>}
    */
-  function buildMeterModel(svg, config, meterScale) {
-    const guidePath = createGuidePath(config.pathD);
+  async function initialize() {
+    const pingMs = await probePing();
+
+    if (pingMs !== null) {
+      const level = pingToSignalLevel(pingMs);
+      state.level = level;
+      state.targetLevel = level;
+    }
+
+    update();
+    void samplePingLoop();
+  }
+
+  /**
+   * @param {SVGSVGElement} root
+   * @returns {MeterModel}
+   */
+  function buildModel(root) {
+    const guidePath = createGuidePath(GUIDE_PATH_D);
     const pathLength = guidePath.getTotalLength();
-    const meterStops = layoutStops(meterScale);
+    const meterStops = layoutStops(METER_SCALE);
     const meterMarkers = visibleMarkers(meterStops);
     const scaleStartPos = leadingBarPos(meterStops);
     const scaleMidPos = posForLabel(meterMarkers, "9");
     const scaleEndPos = meterStops[meterStops.length - 1].pos;
     const meterBars = buildMeterBars(meterStops, scaleMidPos);
-    const wattMarkers = buildValueMarkers(
-      [0, 10, 25, 50, 100],
-      scaleStartPos,
-      50,
-      scaleMidPos,
-    );
-    const filterRow = buildSeparatorTrack(
-      "FILTER",
-      scaleStartPos,
-      scaleMidPos,
-      scaleEndPos,
-    );
-    const swrBars = buildEvenBoxes(
-      config.swrBarCount,
-      scaleStartPos,
-      scaleEndPos,
-    );
+    const wattMarkers = buildValueMarkers([0, 10, 25, 50, 100], scaleStartPos, 50, scaleMidPos);
+    const filterRow = buildSeparatorTrack("FILTER", scaleStartPos, scaleMidPos, scaleEndPos);
+    const swrBars = buildEvenBoxes(SWR_BAR_COUNT, scaleStartPos, scaleEndPos);
     const swrMarkers = buildSWRMarkers(scaleStartPos, scaleEndPos);
-    const initialSignalLevel = barIndexForPos(
-      meterBars,
-      posForLabel(meterMarkers, "9"),
-    );
-    const minSignalLevel = barIndexForPos(
-      meterBars,
-      posForLabel(meterMarkers, "7"),
-    );
-    const maxWanderSignalLevel = barIndexForPos(
-      meterBars,
-      posForLabel(meterMarkers, "40"),
-    );
+    const signalLevels = {
+      s1: barIndexForPos(meterBars, posForLabel(meterMarkers, "1")),
+      s3: barIndexForPos(meterBars, posForLabel(meterMarkers, "3")),
+      s5: barIndexForPos(meterBars, posForLabel(meterMarkers, "5")),
+      s7: barIndexForPos(meterBars, posForLabel(meterMarkers, "7")),
+      s9: barIndexForPos(meterBars, posForLabel(meterMarkers, "9")),
+      db20: barIndexForPos(meterBars, posForLabel(meterMarkers, "20")),
+      db40: barIndexForPos(meterBars, posForLabel(meterMarkers, "40")),
+      db60: barIndexForPos(meterBars, posForLabel(meterMarkers, "60")),
+    };
 
     return {
-      svg,
-      config,
+      svg: root,
       guidePath,
       pathLength,
       meterStops,
       meterMarkers,
       scaleStartPos,
       scaleMidPos,
-      scaleEndPos,
       meterBars,
       wattMarkers,
       filterRow,
       swrBars,
       swrMarkers,
-      initialSignalLevel,
-      minSignalLevel,
+      signalLevels,
+      initialSignalLevel: signalLevels.s9,
+      minSignalLevel: signalLevels.s7,
+      maxWanderSignalLevel: signalLevels.db40,
       maxSignalLevel: meterBars.length,
-      maxWanderSignalLevel,
-      meterBarNodes: /** @type {SVGRectElement[]} */ ([]),
-      swrBarNodes: /** @type {SVGRectElement[]} */ ([]),
+      meterBarNodes: [],
+      swrBarNodes: [],
     };
   }
 
   /**
-   * @param {{
-   *   initialSignalLevel: number,
-   * }} model
+   * @returns {void}
    */
-  function createInitialState(model) {
-    return {
-      level: model.initialSignalLevel,
-      swrLevel: 4.8,
-      nextDirection: randomDirection(),
-    };
+  function mount() {
+    model.svg.innerHTML = meterMarkup(state.level, state.swrLevel);
+    model.meterBarNodes = collectBarNodes(".signal-meter-bars rect", model.meterBars.length);
+    model.swrBarNodes = collectBarNodes(".signal-swr-bars rect", model.swrBars.length);
   }
 
   /**
-   * @param {{
-   *   svg: SVGSVGElement,
-   *   meterBars: { pos: number, isOver?: boolean }[],
-   *   swrBars: { pos: number }[],
-   * }} model
-   * @param {{
-   *   level: number,
-   *   swrLevel: number,
-   * }} state
+   * @returns {void}
    */
-  function mountMeter(model, state) {
-    model.svg.innerHTML = meterMarkup(model, state.level, state.swrLevel);
-    model.meterBarNodes = collectBarNodes(
-      model.svg,
-      ".signal-meter-bars rect",
-      model.meterBars.length,
-    );
-    model.swrBarNodes = collectBarNodes(
-      model.svg,
-      ".signal-swr-bars rect",
-      model.swrBars.length,
-    );
-  }
-
-  /**
-   * @param {{
-   *   minSignalLevel: number,
-   *   maxWanderSignalLevel: number,
-   *   maxSignalLevel: number,
-   * }} model
-   * @param {{
-   *   level: number,
-   *   swrLevel: number,
-   *   nextDirection: number,
-   * }} state
-   */
-  function stepMeter(model, state) {
+  function step() {
+    const previousLevel = state.level;
     state.level = clamp(
-      state.level + (state.nextDirection * pickStepSize()),
+      lerp(state.level, state.targetLevel, PING_EASE),
       model.minSignalLevel,
       model.maxWanderSignalLevel,
     );
-    state.nextDirection = randomDirection();
+    state.trendDirection = Math.sign(state.targetLevel - previousLevel);
 
     const swrTarget = 3.8 + ((state.level / model.maxSignalLevel) * 2);
-    state.swrLevel = clamp(
-      lerp(state.swrLevel, swrTarget, 0.18),
-      2.8,
-      8.2,
-    );
+    state.swrLevel = clamp(lerp(state.swrLevel, swrTarget, 0.18), 2.8, 8.2);
   }
 
   /**
-   * @param {{
-   *   meterBarNodes: SVGRectElement[],
-   *   meterBars: { isOver?: boolean }[],
-   *   swrBarNodes: SVGRectElement[],
-   *   swrBars: { pos: number }[],
-   *   maxWanderSignalLevel: number,
-   * }} model
-   * @param {{
-   *   level: number,
-   *   swrLevel: number,
-   *   nextDirection: number,
-   * }} state
+   * @returns {void}
    */
-  function updateMeter(model, state) {
-    const previewSignalLevel = state.nextDirection > 0
+  function update() {
+    const previewLevel = state.trendDirection > 0
       ? Math.min(state.level + 0.5, model.maxWanderSignalLevel)
       : state.level;
 
-    updateBarNodes(model.meterBarNodes, model.meterBars, previewSignalLevel);
+    updateBarNodes(model.meterBarNodes, model.meterBars, previewLevel);
     updateBarNodes(model.swrBarNodes, model.swrBars, state.swrLevel);
   }
 
   /**
-   * @param {{
-   *   config: {
-   *     meterLabelTrack: number,
-   *     meterBarTrack: number,
-   *     wattTrack: number,
-   *     filterTrack: number,
-   *     swrBarTrack: number,
-   *     swrLabelTrack: number,
-   *     barSize: { width: number, height: number },
-   *     swrBarSize: { width: number, height: number },
-   *     sTangentOffset: number,
-   *     unitTangentOffset: number,
-   *   },
-   *   guidePath: SVGPathElement,
-   *   pathLength: number,
-   *   meterStops: { text: string, barsToNext: number, pos: number }[],
-   *   meterMarkers: { text: string, pos: number }[],
-   *   scaleStartPos: number,
-   *   scaleMidPos: number,
-   *   scaleEndPos: number,
-   *   meterBars: { pos: number, isOver?: boolean }[],
-   *   wattMarkers: { text: string, pos: number }[],
-   *   filterRow: {
-   *     labels: { text: string, pos: number }[],
-   *     segments: { text: string, pos: number }[],
-   *   },
-   *   swrBars: { pos: number }[],
-   *   swrMarkers: { text: string, pos: number }[],
-   * }} model
+   * @returns {Promise<void>}
+   */
+  async function samplePingLoop() {
+    for (;;) {
+      await delay(PING_SAMPLE_INTERVAL_MS);
+      const pingMs = await probePing();
+
+      if (pingMs !== null) {
+        state.targetLevel = pingToSignalLevel(pingMs);
+      }
+
+      step();
+      update();
+    }
+  }
+
+  /**
+   * @returns {Promise<number | null>}
+   */
+  async function probePing() {
+    const start = performance.now();
+
+    try {
+      const response = await fetch(`${PROBE_URL}?t=${Date.now()}`, {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+
+      if (!response.ok) {
+        return null;
+      }
+
+      await response.text();
+      return performance.now() - start;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * @param {number} pingMs
+   * @returns {number}
+   */
+  function pingToSignalLevel(pingMs) {
+    const db = clamp(
+      20 * Math.log10(PING_REFERENCE_MS / pingMs),
+      PING_MIN_DB,
+      PING_OVER_RANGE_DB,
+    );
+
+    if (db >= 0) {
+      return lerp(model.signalLevels.s9, model.signalLevels.db40, db / PING_OVER_RANGE_DB);
+    }
+
+    return lerp(model.signalLevels.s7, model.signalLevels.s9, (db - PING_MIN_DB) / (0 - PING_MIN_DB));
+  }
+
+  /**
    * @param {number} signalLevel
    * @param {number} swrLevel
    * @returns {string}
    */
-  function meterMarkup(model, signalLevel, swrLevel) {
+  function meterMarkup(signalLevel, swrLevel) {
     const sampleAt = (pos) => sampleArc(model.guidePath, model.pathLength, pos);
     const pointAt = (pos, trackOffset) => pointOnTrack(sampleAt(pos), trackOffset);
     const sideLabelAt = (pos, trackOffset, tangentOffset) =>
       tangentOffsetPoint(sampleAt(pos), trackOffset, tangentOffset);
-
-    const renderCurveSegment = (
-      startPos,
-      endPos,
-      trackOffset,
-      startText,
-      endText,
-      className,
-    ) => {
-      const trimmedStart = startText
-        ? startPos + textGapPos(startText, model.pathLength)
-        : startPos;
-      const trimmedEnd = endText
-        ? endPos - textGapPos(endText, model.pathLength)
-        : endPos;
-
-      return renderPath(
-        className,
-        trackSegmentPath(trimmedStart, trimmedEnd, (pos) => pointAt(pos, trackOffset)),
-      );
-    };
-
-    const renderTrackSegments = (markers, trackOffset, segmentClass, startOverride) => {
-      const nodes = [];
-
-      for (let index = 0; index < markers.length - 1; index += 1) {
-        const start = markers[index];
-        const end = markers[index + 1];
-        const startPos = index === 0 && startOverride
-          ? startOverride(start, end)
-          : start.pos;
-
-        nodes.push(
-          renderCurveSegment(
-            startPos,
-            end.pos,
-            trackOffset,
-            start.text,
-            end.text,
-            segmentClass ? segmentClass(start, end) : "connector",
-          ),
-        );
-      }
-
-      return nodes;
-    };
-
-    const renderTrackLabels = (markers, trackOffset, labelClass, rotateLabels) => {
-      return markers.map((marker) => {
-        const sample = sampleAt(marker.pos);
-        return renderText(
-          labelClass ? labelClass(marker) : "label",
-          pointOnTrack(sample, trackOffset),
-          marker.text,
-          rotateLabels ? sample : undefined,
-        );
-      });
-    };
-
-    const renderTrack = (labels, segments, trackOffset, options = {}) => {
-      const nodes = [
-        ...renderTrackSegments(
-          segments,
-          trackOffset,
-          options.segmentClass,
-          options.startOverride,
-        ),
-        ...renderTrackLabels(
-          labels,
-          trackOffset,
-          options.labelClass,
-          options.rotateLabels !== false,
-        ),
-      ];
-
-      if (
-        options.unitText &&
-        options.unitPos !== undefined &&
-        options.unitTangentOffset !== undefined
-      ) {
-        nodes.push(
-          renderText(
-            "label unit",
-            tangentOffsetPoint(
-              sampleAt(options.unitPos),
-              trackOffset,
-              options.unitTangentOffset,
-            ),
-            options.unitText,
-            sampleAt(options.unitPos),
-          ),
-        );
-      }
-
-      return nodes;
-    };
-
-    const renderBars = (boxes, trackOffset, size, litLevel) => {
-      return boxes.map((box, index) => {
-        const sample = sampleAt(box.pos);
-        return renderRect(
-          barClass(box, index, litLevel),
-          pointOnTrack(sample, trackOffset),
-          size,
-          rectRotation(sample.normal),
-        );
-      });
-    };
 
     const meterLabelClass = (marker) =>
       marker.pos > model.scaleMidPos ? "label label-over" : "label";
@@ -373,87 +302,76 @@
     const meterSegmentClass = (_start, end) =>
       end.pos > model.scaleMidPos ? "connector connector-over" : "connector";
 
-    return [
+    const nodes = [
       ...renderTrack(
         model.meterMarkers,
         model.meterStops,
-        model.config.meterLabelTrack,
+        TRACKS.meterLabel,
+        pointAt,
+        sampleAt,
         {
           unitText: "dB",
           unitPos: posForLabel(model.meterMarkers, "60"),
-          unitTangentOffset: model.config.unitTangentOffset,
+          unitTangentOffset: UNIT_LABEL_OFFSET,
           labelClass: meterLabelClass,
           segmentClass: meterSegmentClass,
-          startOverride: (start) =>
-            leadingMeterStartPos(model.meterStops, model.config.barSize.width, model.pathLength),
+          startOverride: () => leadingMeterStartPos(model.meterStops, BAR_SIZE.width, model.pathLength),
+          pathLength: model.pathLength,
         },
       ),
       renderGroup(
         "signal-meter-bars",
-        renderBars(
-          model.meterBars,
-          model.config.meterBarTrack,
-          model.config.barSize,
-          signalLevel,
-        ),
+        renderBars(model.meterBars, TRACKS.meterBar, BAR_SIZE, signalLevel, sampleAt),
       ),
       renderText(
         "label",
-        sideLabelAt(
-          posForLabel(model.meterMarkers, "1"),
-          model.config.meterLabelTrack,
-          model.config.sTangentOffset,
-        ),
+        sideLabelAt(posForLabel(model.meterMarkers, "1"), TRACKS.meterLabel, SIDE_LABEL_OFFSET),
         "S",
         sampleAt(posForLabel(model.meterMarkers, "1")),
       ),
       ...renderTrack(
         model.wattMarkers,
         model.wattMarkers,
-        model.config.wattTrack,
+        TRACKS.watt,
+        pointAt,
+        sampleAt,
         {
           unitText: "W",
           unitPos: model.wattMarkers[model.wattMarkers.length - 1].pos,
-          unitTangentOffset: model.config.unitTangentOffset,
+          unitTangentOffset: UNIT_LABEL_OFFSET,
+          pathLength: model.pathLength,
         },
       ),
       ...renderTrack(
         model.filterRow.labels,
         model.filterRow.segments,
-        model.config.filterTrack,
-        { rotateLabels: false },
+        TRACKS.filter,
+        pointAt,
+        sampleAt,
+        {
+          rotateLabels: false,
+          pathLength: model.pathLength,
+        },
       ),
       renderGroup(
         "signal-swr-bars",
-        renderBars(
-          model.swrBars,
-          model.config.swrBarTrack,
-          model.config.swrBarSize,
-          swrLevel,
-        ),
+        renderBars(model.swrBars, TRACKS.swrBar, SWR_BAR_SIZE, swrLevel, sampleAt),
       ),
       renderText(
         "label",
-        sideLabelAt(
-          model.scaleStartPos,
-          model.config.swrBarTrack,
-          model.config.sTangentOffset,
-        ),
+        sideLabelAt(model.scaleStartPos, TRACKS.swrBar, SIDE_LABEL_OFFSET),
         "SWR",
         sampleAt(model.scaleStartPos),
       ),
-      ...renderTrackLabels(
-        model.swrMarkers,
-        model.config.swrLabelTrack,
-        undefined,
-        true,
-      ),
-    ].join("\n");
+      ...renderTrackLabels(model.swrMarkers, TRACKS.swrLabel, sampleAt, undefined, true),
+    ];
+
+    return nodes.join("\n");
   }
 
   /**
-   * @param {{ text: string, barsToNext: number }[]} specs
-   * @returns {{ text: string, barsToNext: number, pos: number }[]}
+   * @param {ScaleSpec[]} specs
+   * @returns {Stop[]}
    */
   function layoutStops(specs) {
     let totalUnits = 0;
@@ -463,23 +381,18 @@
     }
 
     let usedUnits = 0;
-
     return specs.map((spec, index) => {
       if (index > 0) {
-        const prev = specs[index - 1];
-        usedUnits += prev.barsToNext + 1;
+        usedUnits += specs[index - 1].barsToNext + 1;
       }
 
-      return {
-        ...spec,
-        pos: totalUnits === 0 ? 0 : usedUnits / totalUnits,
-      };
+      return { ...spec, pos: totalUnits === 0 ? 0 : usedUnits / totalUnits };
     });
   }
 
   /**
-   * @param {{ text: string, pos: number }[]} stops
-   * @returns {{ text: string, pos: number }[]}
+   * @param {Stop[]} stops
+   * @returns {Marker[]}
    */
   function visibleMarkers(stops) {
     return stops
@@ -492,11 +405,10 @@
    * @param {number} startPos
    * @param {number} anchorValue
    * @param {number} anchorPos
-   * @returns {{ text: string, pos: number }[]}
+   * @returns {Marker[]}
    */
   function buildValueMarkers(values, startPos, anchorValue, anchorPos) {
     const posPerUnit = (anchorPos - startPos) / anchorValue;
-
     return values.map((value) => ({
       text: String(value),
       pos: startPos + (value * posPerUnit),
@@ -508,14 +420,10 @@
    * @param {number} startPos
    * @param {number} labelPos
    * @param {number} endPos
-   * @returns {{
-   *   labels: { text: string, pos: number }[],
-   *   segments: { text: string, pos: number }[],
-   * }}
+   * @returns {SeparatorTrack}
    */
   function buildSeparatorTrack(text, startPos, labelPos, endPos) {
     const label = { text, pos: labelPos };
-
     return {
       labels: [label],
       segments: [
@@ -527,9 +435,9 @@
   }
 
   /**
-   * @param {{ text: string, barsToNext: number, pos: number }[]} stops
+   * @param {Stop[]} stops
    * @param {number} overStartPos
-   * @returns {{ pos: number, isOver?: boolean }[]}
+   * @returns {Box[]}
    */
   function buildMeterBars(stops, overStartPos) {
     const boxes = [];
@@ -544,10 +452,7 @@
       }
 
       if (end.text !== "") {
-        boxes.push({
-          pos: end.pos,
-          isOver: end.pos > overStartPos,
-        });
+        boxes.push({ pos: end.pos, isOver: end.pos > overStartPos });
       }
     }
 
@@ -558,7 +463,7 @@
    * @param {number} count
    * @param {number} startPos
    * @param {number} endPos
-   * @returns {{ pos: number }[]}
+   * @returns {Box[]}
    */
   function buildEvenBoxes(count, startPos, endPos) {
     if (count <= 1) {
@@ -573,18 +478,16 @@
   /**
    * @param {number} startPos
    * @param {number} endPos
-   * @returns {{ text: string, pos: number }[]}
+   * @returns {Marker[]}
    */
   function buildSWRMarkers(startPos, endPos) {
-    const specs = [
+    return [
       { text: "1", value: 1 },
       { text: "1.5", value: 1.5 },
       { text: "2", value: 2 },
       { text: "3", value: 3 },
       { text: "∞", value: Infinity },
-    ];
-
-    return specs.map((spec) => ({
+    ].map((spec) => ({
       text: spec.text,
       pos: swrPos(spec.value, startPos, endPos),
     }));
@@ -597,17 +500,131 @@
    * @returns {number}
    */
   function swrPos(value, startPos, endPos) {
-    const amount = Number.isFinite(value)
-      ? (value - 1) / (value + 1)
-      : 1;
-
+    const amount = Number.isFinite(value) ? (value - 1) / (value + 1) : 1;
     return lerp(startPos, endPos, amount);
   }
 
   /**
-   * @param {SVGRectElement[]} nodes
-   * @param {{ isOver?: boolean }[]} boxes
+   * @param {Marker[]} labels
+   * @param {Marker[]} segments
+   * @param {number} trackOffset
+   * @param {(pos: number, trackOffset: number) => Point} pointAt
+   * @param {(pos: number) => Sample} sampleAt
+   * @param {TrackOptions} [options]
+   * @returns {string[]}
+   */
+  function renderTrack(labels, segments, trackOffset, pointAt, sampleAt, options = {}) {
+    const nodes = [
+      ...renderTrackSegments(
+        segments,
+        trackOffset,
+        pointAt,
+        options.pathLength,
+        options.segmentClass,
+        options.startOverride,
+      ),
+      ...renderTrackLabels(
+        labels,
+        trackOffset,
+        sampleAt,
+        options.labelClass,
+        options.rotateLabels !== false,
+      ),
+    ];
+
+    if (
+      options.unitText &&
+      options.unitPos !== undefined &&
+      options.unitTangentOffset !== undefined
+    ) {
+      nodes.push(
+        renderText(
+          "label unit",
+          tangentOffsetPoint(sampleAt(options.unitPos), trackOffset, options.unitTangentOffset),
+          options.unitText,
+          sampleAt(options.unitPos),
+        ),
+      );
+    }
+
+    return nodes;
+  }
+
+  /**
+   * @param {Marker[]} markers
+   * @param {number} trackOffset
+   * @param {(pos: number, trackOffset: number) => Point} pointAt
+   * @param {number | undefined} pathLength
+   * @param {((start: Marker, end: Marker) => string) | undefined} segmentClass
+   * @param {((start: Marker, end: Marker) => number) | undefined} startOverride
+   * @returns {string[]}
+   */
+  function renderTrackSegments(markers, trackOffset, pointAt, pathLength, segmentClass, startOverride) {
+    const nodes = [];
+
+    for (let index = 0; index < markers.length - 1; index += 1) {
+      const start = markers[index];
+      const end = markers[index + 1];
+      const startPos = index === 0 && startOverride ? startOverride(start, end) : start.pos;
+      const trimmedStart = start.text ? startPos + textGapPos(start.text, pathLength) : startPos;
+      const trimmedEnd = end.text ? end.pos - textGapPos(end.text, pathLength) : end.pos;
+
+      nodes.push(
+        renderPath(
+          segmentClass ? segmentClass(start, end) : "connector",
+          trackSegmentPath(trimmedStart, trimmedEnd, (pos) => pointAt(pos, trackOffset)),
+        ),
+      );
+    }
+
+    return nodes;
+  }
+
+  /**
+   * @param {Marker[]} markers
+   * @param {number} trackOffset
+   * @param {(pos: number) => Sample} sampleAt
+   * @param {((marker: Marker) => string) | undefined} labelClass
+   * @param {boolean | undefined} rotateLabels
+   * @returns {string[]}
+   */
+  function renderTrackLabels(markers, trackOffset, sampleAt, labelClass, rotateLabels) {
+    return markers.map((marker) => {
+      const sample = sampleAt(marker.pos);
+      return renderText(
+        labelClass ? labelClass(marker) : "label",
+        pointOnTrack(sample, trackOffset),
+        marker.text,
+        rotateLabels ? sample : undefined,
+      );
+    });
+  }
+
+  /**
+   * @param {Box[]} boxes
+   * @param {number} trackOffset
+   * @param {Size} size
    * @param {number} litLevel
+   * @param {(pos: number) => Sample} sampleAt
+   * @returns {string[]}
+   */
+  function renderBars(boxes, trackOffset, size, litLevel, sampleAt) {
+    return boxes.map((box, index) => {
+      const sample = sampleAt(box.pos);
+      return renderRect(
+        barClass(box, index, litLevel),
+        pointOnTrack(sample, trackOffset),
+        size,
+        rectRotation(sample.normal),
+      );
+    });
+  }
+
+  /**
+   * @param {SVGRectElement[]} nodes
+   * @param {Box[]} boxes
+   * @param {number} litLevel
+   * @returns {void}
    */
   function updateBarNodes(nodes, boxes, litLevel) {
     nodes.forEach((node, index) => {
@@ -616,30 +633,29 @@
   }
 
   /**
-   * @param {SVGSVGElement} root
    * @param {string} selector
    * @param {number} expectedCount
    * @returns {SVGRectElement[]}
    */
-  function collectBarNodes(root, selector, expectedCount) {
-    const nodes = Array.from(root.querySelectorAll(selector));
+  function collectBarNodes(selector, expectedCount) {
+    const nodes = Array.from(model.svg.querySelectorAll(selector));
 
     if (nodes.length !== expectedCount || nodes.some((node) => !(node instanceof SVGRectElement))) {
       throw new Error(`Expected ${expectedCount} rects for ${selector}.`);
     }
 
-    return /** @type {SVGRectElement[]} */ (nodes);
+    return nodes;
   }
 
   /**
-   * @param {{ isOver?: boolean }} box
+   * @param {Box} box
    * @param {number} index
    * @param {number} litLevel
    * @returns {string}
    */
   function barClass(box, index, litLevel) {
-    const classes = ["bar"];
     const state = lightState(litLevel, index);
+    const classes = ["bar"];
 
     if (state === "full") {
       classes.push("bar-lit");
@@ -660,13 +676,11 @@
    * @returns {"off" | "half" | "full"}
    */
   function lightState(litLevel, index) {
-    const level = Math.max(0, litLevel);
-
-    if (level >= index + 1) {
+    if (litLevel >= index + 1) {
       return "full";
     }
 
-    if (level > index) {
+    if (litLevel > index) {
       return "half";
     }
 
@@ -679,53 +693,33 @@
    * @returns {string}
    */
   function renderPath(className, d) {
-    return [
-      `<path`,
-      `  class="${className}"`,
-      `  d="${d}"`,
-      `  fill="none"`,
-      `/>`,
-    ].join("\n");
+    return `<path class="${className}" d="${d}" fill="none"/>`;
   }
 
   /**
    * @param {string} className
-   * @param {{ x: number, y: number }} point
+   * @param {Point} point
    * @param {string} content
-   * @param {{ tangent: { x: number, y: number } } | undefined} sample
+   * @param {Sample | undefined} sample
    * @returns {string}
    */
   function renderText(className, point, content, sample) {
     const transform = sample
-      ? `rotate(${fmt(textRotation(sample.tangent))} ${fmt(point.x)} ${fmt(point.y)})`
-      : undefined;
-
-    return [
-      `<text`,
-      `  class="${className}"`,
-      `  x="${fmt(point.x)}"`,
-      `  y="${fmt(point.y)}"`,
-      ...(transform ? [`  transform="${transform}"`] : []),
-      `>${content}</text>`,
-    ].join("\n");
+      ? ` transform="rotate(${fmt(textRotation(sample.tangent))} ${fmt(point.x)} ${fmt(point.y)})"`
+      : "";
+    return `<text class="${className}" x="${fmt(point.x)}" y="${fmt(point.y)}"${transform}>${content}</text>`;
   }
 
   /**
    * @param {string} className
-   * @param {{ x: number, y: number }} center
-   * @param {{ width: number, height: number }} size
+   * @param {Point} center
+   * @param {Size} size
    * @param {number} rotation
    * @returns {string}
    */
   function renderRect(className, center, size, rotation) {
     const x = center.x - (size.width / 2);
     const y = center.y - (size.height / 2);
-    const transform = [
-      `rotate(${fmt(rotation)}`,
-      `${fmt(center.x)}`,
-      `${fmt(center.y)})`,
-    ].join(" ");
-
     return [
       `<rect`,
       `  class="${className}"`,
@@ -733,7 +727,7 @@
       `  y="${fmt(y)}"`,
       `  width="${size.width}"`,
       `  height="${size.height}"`,
-      `  transform="${transform}"`,
+      `  transform="rotate(${fmt(rotation)} ${fmt(center.x)} ${fmt(center.y)})"`,
       `/>`,
     ].join("\n");
   }
@@ -744,17 +738,13 @@
    * @returns {string}
    */
   function renderGroup(className, nodes) {
-    return [
-      `<g class="${className}">`,
-      ...nodes,
-      `</g>`,
-    ].join("\n");
+    return [`<g class="${className}">`, ...nodes, `</g>`].join("\n");
   }
 
   /**
    * @param {number} startPos
    * @param {number} endPos
-   * @param {(pos: number) => { x: number, y: number }} pointAt
+   * @param {(pos: number) => Point} pointAt
    * @returns {string}
    */
   function trackSegmentPath(startPos, endPos, pointAt) {
@@ -771,39 +761,15 @@
   }
 
   /**
-   * @param {{ base: { x: number, y: number }, normal: { x: number, y: number } }} sample
-   * @param {number} trackOffset
-   * @returns {{ x: number, y: number }}
-   */
-  function pointOnTrack(sample, trackOffset) {
-    return add(sample.base, scale(sample.normal, trackOffset));
-  }
-
-  /**
-   * @param {{ base: { x: number, y: number }, tangent: { x: number, y: number }, normal: { x: number, y: number } }} sample
-   * @param {number} trackOffset
-   * @param {number} tangentOffset
-   * @returns {{ x: number, y: number }}
-   */
-  function tangentOffsetPoint(sample, trackOffset, tangentOffset) {
-    return add(
-      pointOnTrack(sample, trackOffset),
-      scale(sample.tangent, tangentOffset),
-    );
-  }
-
-  /**
-   * @param {{ text: string, barsToNext: number, pos: number }[]} meterStops
+   * @param {Stop[]} meterStops
    * @returns {number}
    */
   function leadingBarPos(meterStops) {
-    const start = meterStops[0];
-    const end = meterStops[1];
-    return lerp(start.pos, end.pos, 1 / (start.barsToNext + 1));
+    return lerp(meterStops[0].pos, meterStops[1].pos, 1 / (meterStops[0].barsToNext + 1));
   }
 
   /**
-   * @param {{ text: string, barsToNext: number, pos: number }[]} meterStops
+   * @param {Stop[]} meterStops
    * @param {number} barWidth
    * @param {number} pathLength
    * @returns {number}
@@ -813,7 +779,7 @@
   }
 
   /**
-   * @param {{ text: string, pos: number }[]} markers
+   * @param {Marker[]} markers
    * @param {string} label
    * @returns {number}
    */
@@ -838,7 +804,6 @@
 
     bars.forEach((bar, index) => {
       const distance = Math.abs(bar.pos - pos);
-
       if (distance < bestDistance) {
         bestIndex = index;
         bestDistance = distance;
@@ -852,12 +817,7 @@
    * @param {SVGPathElement} guidePath
    * @param {number} pathLength
    * @param {number} pos
-   * @returns {{
-   *   pos: number,
-   *   base: { x: number, y: number },
-   *   tangent: { x: number, y: number },
-   *   normal: { x: number, y: number },
-   * }}
+   * @returns {Sample}
    */
   function sampleArc(guidePath, pathLength, pos) {
     const length = pathLength * pos;
@@ -867,18 +827,36 @@
     const after = pathPoint(guidePath, clamp(length + delta, 0, pathLength));
     const tangent = unit(sub(after, before));
     const normal = outwardNormal(tangent);
-
     return { pos, base, tangent, normal };
   }
 
   /**
    * @param {SVGPathElement} guidePath
    * @param {number} length
-   * @returns {{ x: number, y: number }}
+   * @returns {Point}
    */
   function pathPoint(guidePath, length) {
     const point = guidePath.getPointAtLength(length);
     return { x: point.x, y: point.y };
+  }
+
+  /**
+   * @param {Sample} sample
+   * @param {number} trackOffset
+   * @returns {Point}
+   */
+  function pointOnTrack(sample, trackOffset) {
+    return add(sample.base, scale(sample.normal, trackOffset));
+  }
+
+  /**
+   * @param {Sample} sample
+   * @param {number} trackOffset
+   * @param {number} tangentOffset
+   * @returns {Point}
+   */
+  function tangentOffsetPoint(sample, trackOffset, tangentOffset) {
+    return add(pointOnTrack(sample, trackOffset), scale(sample.tangent, tangentOffset));
   }
 
   /**
@@ -896,86 +874,14 @@
   /**
    * @returns {number}
    */
-  function randomDirection() {
-    return Math.random() < 0.5 ? -1 : 1;
-  }
-
   /**
-   * @returns {number}
+   * @param {number} ms
+   * @returns {Promise<void>}
    */
-  function pickStepSize() {
-    return Math.random() < 0.9 ? 1 : 3;
-  }
-
-  /**
-   * @param {{ x: number, y: number }} a
-   * @param {{ x: number, y: number }} b
-   * @returns {{ x: number, y: number }}
-   */
-  function add(a, b) {
-    return { x: a.x + b.x, y: a.y + b.y };
-  }
-
-  /**
-   * @param {{ x: number, y: number }} a
-   * @param {{ x: number, y: number }} b
-   * @returns {{ x: number, y: number }}
-   */
-  function sub(a, b) {
-    return { x: a.x - b.x, y: a.y - b.y };
-  }
-
-  /**
-   * @param {{ x: number, y: number }} point
-   * @param {number} amount
-   * @returns {{ x: number, y: number }}
-   */
-  function scale(point, amount) {
-    return { x: point.x * amount, y: point.y * amount };
-  }
-
-  /**
-   * @param {{ x: number, y: number }} point
-   * @returns {{ x: number, y: number }}
-   */
-  function unit(point) {
-    const length = Math.hypot(point.x, point.y);
-    return { x: point.x / length, y: point.y / length };
-  }
-
-  /**
-   * @param {number} value
-   * @param {number} min
-   * @param {number} max
-   * @returns {number}
-   */
-  function clamp(value, min, max) {
-    return Math.min(max, Math.max(min, value));
-  }
-
-  /**
-   * @param {{ x: number, y: number }} tangent
-   * @returns {{ x: number, y: number }}
-   */
-  function outwardNormal(tangent) {
-    const normal = { x: -tangent.y, y: tangent.x };
-    return normal.y >= 0 ? normal : scale(normal, -1);
-  }
-
-  /**
-   * @param {{ x: number, y: number }} normal
-   * @returns {number}
-   */
-  function rectRotation(normal) {
-    return ((Math.atan2(normal.y, normal.x) * 180) / Math.PI) - 90;
-  }
-
-  /**
-   * @param {{ x: number, y: number }} tangent
-   * @returns {number}
-   */
-  function textRotation(tangent) {
-    return (Math.atan2(tangent.y, tangent.x) * 180) / Math.PI;
+  function delay(ms) {
+    return new Promise((resolve) => {
+      window.setTimeout(resolve, ms);
+    });
   }
 
   /**
@@ -997,6 +903,77 @@
     }
 
     return 12 + (text.replace(/\s+/g, "").length * 6);
+  }
+
+  /**
+   * @param {Point} a
+   * @param {Point} b
+   * @returns {Point}
+   */
+  function add(a, b) {
+    return { x: a.x + b.x, y: a.y + b.y };
+  }
+
+  /**
+   * @param {Point} a
+   * @param {Point} b
+   * @returns {Point}
+   */
+  function sub(a, b) {
+    return { x: a.x - b.x, y: a.y - b.y };
+  }
+
+  /**
+   * @param {Point} point
+   * @param {number} amount
+   * @returns {Point}
+   */
+  function scale(point, amount) {
+    return { x: point.x * amount, y: point.y * amount };
+  }
+
+  /**
+   * @param {Point} point
+   * @returns {Point}
+   */
+  function unit(point) {
+    const length = Math.hypot(point.x, point.y);
+    return { x: point.x / length, y: point.y / length };
+  }
+
+  /**
+   * @param {number} value
+   * @param {number} min
+   * @param {number} max
+   * @returns {number}
+   */
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  /**
+   * @param {Point} tangent
+   * @returns {Point}
+   */
+  function outwardNormal(tangent) {
+    const normal = { x: -tangent.y, y: tangent.x };
+    return normal.y >= 0 ? normal : scale(normal, -1);
+  }
+
+  /**
+   * @param {Point} normal
+   * @returns {number}
+   */
+  function rectRotation(normal) {
+    return ((Math.atan2(normal.y, normal.x) * 180) / Math.PI) - 90;
+  }
+
+  /**
+   * @param {Point} tangent
+   * @returns {number}
+   */
+  function textRotation(tangent) {
+    return (Math.atan2(tangent.y, tangent.x) * 180) / Math.PI;
   }
 
   /**

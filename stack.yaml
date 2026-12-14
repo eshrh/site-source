@@ -8,5 +8,5 @@ extra-deps:
 allow-newer: true
 
 nix:
-  enable: false
+  enable: true
   shell-file: nix/stack-integration.nix
