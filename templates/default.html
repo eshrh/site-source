@@ -2,35 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="x-ua-compatible" content="ie=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>eshan ramesh</title>
     <link rel="stylesheet" href="/css/default.css" />
     <link rel="stylesheet" href="/css/syntax.css" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <noscript>
-      <style>
-        .signal-panel {
-          display: none;
-        }
-      </style>
-    </noscript>
+    <link rel="icon" href="/favicon.svg" />
   </head>
-  <body class="crt crt-flicker-smooth">
-    <div class="screen-shell">
-      <div class="screen">
-        <div class="screen-content">
-          <header>
-            $if(isIndex)$
-            <h1 class="aberrate">eshan ramesh</h1>
-            $else$
-            <h1 class="aberrate">$pageTitle$</h1>
-            <p class="back-link"><a href="/"><< RESET</a></p>
-            $endif$
-          </header>
-          $body$
-        </div>
-      </div>
-    </div>
+  <body class="crt">
+    <main class="screen$if(isIndex)$ home-screen$endif$">
+      <header>
+        $if(isIndex)$
+        <h1 class="aberrate">eshan ramesh</h1>
+        $else$
+        <h1 class="aberrate">$pageTitle$</h1>
+        <p class="back-link"><a href="/">&lt;&lt; RESET</a></p>
+        $endif$
+      </header>
+      $body$
+    </main>
   </body>
 </html>

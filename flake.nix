@@ -15,6 +15,7 @@
             fileset = pkgs.lib.fileset.unions [ ./site.cabal ./site.hs ];
           };
           site = pkgs.haskellPackages.callCabal2nix "site" source { };
+          meiseki = pkgs.callPackage ./nix/iosevka-meiseki.nix { };
           publish = pkgs.writeShellApplication {
             name = "publish-site";
             runtimeInputs = [ pkgs.git site ];
@@ -22,7 +23,7 @@
           };
         in
         {
-          inherit site publish;
+          inherit site meiseki publish;
           default = site;
         });
     in

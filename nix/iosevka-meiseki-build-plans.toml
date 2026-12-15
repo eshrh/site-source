@@ -1,0 +1,78 @@
+# Iosevka v34.9.2. Copy this file to private-build-plans.toml in the Iosevka
+# checkout, then run npm ci and npm run build -- woff2::IosevkaMeisekiSans.
+# The web subset covers the same script and symbol ranges as the previous build.
+
+[buildPlans.IosevkaMeisekiSans]
+family = "Iosevka Meiseki Sans"
+spacing = "quasi-proportional"
+serifs = "sans"
+noCvSs = true
+noLigation = true
+exportGlyphNames = false
+webfontFormats = ["WOFF2"]
+
+[buildPlans.IosevkaMeisekiSans.variants.design]
+two = "straight-neck-serifless"
+four = "closed-serifless"
+seven = "bend-serifless-crossbar"
+eight = "two-circles"
+zero = "slashed"
+capital-d = "more-rounded-serifless"
+capital-q = "crossing"
+capital-w = "straight-flat-top-serifless"
+capital-z = "straight-serifless-with-horizontal-crossbar"
+f = "flat-hook-extended"
+g = "single-storey-serifless"
+i = "serifed-flat-tailed"
+j = "flat-hook-serifed"
+k = "cursive-serifless"
+l = "serifed-flat-tailed"
+q = "straight-serifless"
+r = "corner-hooked-serifless"
+t = "flat-hook-short-neck"
+w = "straight-flat-top-serifless"
+y = "straight-turn-serifless"
+z = "straight-serifless-with-horizontal-crossbar"
+asterisk = "hex-low"
+brace = "curly"
+number-sign = "slanted-tall"
+percent = "rings-continuous-slash"
+
+[buildPlans.IosevkaMeisekiSans.variants.italic]
+capital-w = "straight-flat-top-motion-serifed"
+
+[buildPlans.IosevkaMeisekiSans.widths.Normal]
+shape = 600
+menu = 5
+css = "normal"
+
+[buildPlans.IosevkaMeisekiSans.weights.Regular]
+shape = 400
+menu = 400
+css = 400
+
+[buildPlans.IosevkaMeisekiSans.weights.Bold]
+shape = 700
+menu = 700
+css = 700
+
+[buildPlans.IosevkaMeisekiSans.slopes.Upright]
+angle = 0
+shape = "upright"
+menu = "upright"
+css = "normal"
+
+[buildPlans.IosevkaMeisekiSans.slopes.Italic]
+angle = 9.4
+shape = "italic"
+menu = "italic"
+css = "italic"
+
+[buildPlans.IosevkaMeisekiSans.subset.include]
+ranges = [
+  [0x0000, 0x052F],
+  [0x1D00, 0x1EFF],
+  [0x2000, 0x22FF],
+  [0x2500, 0x259F],
+  [0xFFFD, 0xFFFD],
+]

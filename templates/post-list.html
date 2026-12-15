@@ -1,7 +1,8 @@
-<ul>
+<ul class="post-list" role="list">
   $for(posts)$
   <li>
-    <span class="post-date">$date$</span>
+    <span class="post-marker" aria-hidden="true">&gt;</span>
+    <time class="post-date" datetime="$date$">$date$</time>
     <a href="$url$">$title$</a>
   </li>
   $endfor$
