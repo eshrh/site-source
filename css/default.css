@@ -80,7 +80,7 @@ body {
   pointer-events: none;
   position: fixed;
   inset: 0;
-  z-index: 999;
+  z-index: 1;
   background:
     radial-gradient(
       ellipse at center,
@@ -160,7 +160,6 @@ p {
 /* Shared Rich Content */
 .screen img {
   position: relative;
-  z-index: 20;
   display: block;
   max-width: 60%;
   max-height: 50vh;
@@ -327,6 +326,10 @@ li {
 
 .post-body p {
   text-indent: 1em;
+}
+
+.post-body img {
+  z-index: 2;
 }
 
 .post-body h1 {
